@@ -24,21 +24,26 @@
 
 # determine directory of this script (project root)
 SCRIPT_DIR="$(dirname "$(realpath "$0")")"
-
+# Change this to the appropriate terminal if needed
+ECHOTO="/dev/pts/1"
+GREEN='\033[0;32m' # Green color
+RED='\033[0;31m' # Red color
+NC='\033[0m' # No Color 
 # Initialize a counter
 count=0
+printf "\033[H\033[2J" > /dev/pts/1 # Clear the terminal
 # Set timeout in seconds
-TIMEOUT_SECONDS=4
-export LIRC_SOCKET_PATH=/var/run/lirc/lircd
+TIMEOUT_SECONDS=3
+export LIRC_SOCKET_PATH=$SCRIPT_DIR/lircd
 echo "Starting lircd instance 0 to listen for remote signals TESTER RX.."
-sudo nice -n  -21 lircd -P /var/run/lirc/lircd.pid -o /var/run/lirc/lircd -d /dev/lirc0 -i  --listen=8765 /etc/lirc/lircd.conf
+sudo nice -n -20 lircd -a -P $SCRIPT_DIR/lircd.pid -o $SCRIPT_DIR/lircd -d /dev/lirc0 $SCRIPT_DIR/config/lircd.conf
 echo "Starting lircd instance 1 to listen for remote signals DUT TX.."
-sudo lircd  -P /var/run/lirc/lircd1.pid -o /var/run/lirc/lircd1 -d /dev/lirc1 -i --listen=8766 /etc/lirc/lircd.conf
+sudo nice -n -20 lircd -a -P $SCRIPT_DIR/lircd1.pid -o $SCRIPT_DIR/lircd1 -d /dev/lirc1 $SCRIPT_DIR/config/lircd.conf
 sudo sh -c 'setleds +num < /dev/console'
 sleep 1
 sudo sh -c 'setleds -num < /dev/console'
-LOCK_FILE0="/run/lirc/lircd.pid"
-LOCK_FILE1="/run/lirc/lircd1.pid"
+LOCK_FILE0="$SCRIPT_DIR/lircd.pid"
+LOCK_FILE1="$SCRIPT_DIR/lircd1.pid"
 
 if [ -f "$LOCK_FILE0" ]; then
     LIRCD_PID0=$(cat "$LOCK_FILE0")
@@ -56,8 +61,7 @@ fi
 
 echo "Waiting for remote signals (10s timeout)..."
 # start the local auto_tx helper from project directory
-
-tmux new-session -d -s auto_irtx "$SCRIPT_DIR/auto_tx.sh"
+sudo tmux new-session -d -s auto_irtx "sudo nice -n -20 $SCRIPT_DIR/utils/auto_tx.sh"
 # Use process substitution so variables stay in the main shell
 while read -t $TIMEOUT_SECONDS line; do
     # If read fails (exit code > 128), it's a timeout
@@ -74,23 +78,23 @@ while read -t $TIMEOUT_SECONDS line; do
             sudo sh -c 'setleds -num < /dev/console'
 
             if [ $count -eq 3 ]; then
-                echo "TX test completed"
+                echo -e "${GREEN}TX test completed.${NC}" > $ECHOTO 2>&1
                 sleep 1
                 sudo sh -c 'setleds +num < /dev/console'
                 sleep 1
                 sudo sh -c 'setleds -num < /dev/console'
                 sudo kill $LIRCD_PID0
                 sudo kill $LIRCD_PID1
-                sudo rm /var/run/lirc/*
+                sudo rm $SCRIPT_DIR/lircd $SCRIPT_DIR/lircd1
                 exit 0
             fi
             ;;
     esac
-done < <(ircat myscript)
+done < <(ircat -c $SCRIPT_DIR/config/lircrc myscript)
 
 # This part runs if the loop exits due to a timeout
-echo "Script timed out."
+echo -e "${RED}TX Test failed.${NC}" > $ECHOTO 2>&1
 sudo kill $LIRCD_PID0
 sudo kill $LIRCD_PID1 
-sudo rm /var/run/lirc/*
+sudo rm $SCRIPT_DIR/lircd $SCRIPT_DIR/lircd1
 exit 1
